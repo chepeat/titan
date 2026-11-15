@@ -13,10 +13,10 @@ export interface GymZoneInfo {
 
 export const GYM_ZONES: GymZoneInfo[] = [
     {
-        id: 'C',
-        name: 'Zona C',
+        id: 'A',
+        name: 'Zona A',
         positionLabel: 'Izquierda',
-        rangeLabel: 'Máquinas 41+',
+        rangeLabel: 'Máquinas 1–20',
         points: [[25, 20], [40, 20], [29, 98], [1, 98]],
         labelPos: [23, 62]
     },
@@ -29,10 +29,10 @@ export const GYM_ZONES: GymZoneInfo[] = [
         labelPos: [47, 62]
     },
     {
-        id: 'A',
-        name: 'Zona A',
+        id: 'C',
+        name: 'Zona C',
         positionLabel: 'Derecha',
-        rangeLabel: 'Máquinas 1–20',
+        rangeLabel: 'Máquinas 41+',
         points: [[57, 20], [72, 20], [99, 98], [62, 98]],
         labelPos: [74, 62]
     }
