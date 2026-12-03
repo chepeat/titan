@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { getTrainingPlan, getExerciseLogs, getExercises } from '@/services/workoutActions';
 import RoutineDetailView from './RoutineDetailView';
 import { getMachineZone } from './GymZoneMap';
+import WorkoutPDFExporter from './WorkoutPDFExporter';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyType = any;
@@ -234,6 +235,13 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
             <div style={headerStyle}>
                 <h2 style={titleStyle}>{plan.name}</h2>
                 <p style={descStyle}>{plan.description || 'Tu plan personalizado'}</p>
+                <div style={{ display: 'flex', justifyContent: 'center' }}>
+                    <WorkoutPDFExporter
+                        plan={plan}
+                        prominent
+                        label="Descargar / Imprimir Plan en PDF"
+                    />
+                </div>
             </div>
 
             {/* Week Selector */}

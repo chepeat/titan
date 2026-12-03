@@ -11,6 +11,8 @@ type AnyType = any;
 interface WorkoutPDFExporterProps {
     plan: AnyType;
     onComplete?: () => void;
+    prominent?: boolean;
+    label?: string;
 }
 
 function sanitizePdfText(value: unknown): string {
@@ -24,7 +26,7 @@ function sanitizePdfText(value: unknown): string {
         .trim();
 }
 
-export default function WorkoutPDFExporter({ plan, onComplete }: WorkoutPDFExporterProps) {
+export default function WorkoutPDFExporter({ plan, onComplete, prominent = false, label }: WorkoutPDFExporterProps) {
     const [exporting, setExporting] = useState(false);
 
     const exportPDF = async () => {
@@ -312,39 +314,46 @@ export default function WorkoutPDFExporter({ plan, onComplete }: WorkoutPDFExpor
         }
     };
 
+    const buttonLabel = label || 'Descargar PDF';
+    const defaultBg = prominent ? '#ff4d4d' : 'rgba(255, 77, 77, 0.1)';
+    const defaultColor = prominent ? '#fff' : '#ff4d4d';
+    const hoverBg = prominent ? '#e03e3e' : '#ff4d4d';
+
     return (
         <button
             onClick={exportPDF}
             disabled={exporting}
             className="pdf-download-btn"
             style={{
-                backgroundColor: exporting ? '#333' : 'rgba(255, 77, 77, 0.1)',
-                color: exporting ? '#ccc' : '#ff4d4d',
-                border: '1px solid #ff4d4d',
-                padding: '8px 16px',
-                borderRadius: '8px',
-                fontSize: '0.85rem',
+                backgroundColor: exporting ? '#333' : defaultBg,
+                color: exporting ? '#ccc' : defaultColor,
+                border: prominent ? '1px solid #ff6b6b' : '1px solid #ff4d4d',
+                padding: prominent ? '12px 24px' : '8px 16px',
+                borderRadius: prominent ? '12px' : '8px',
+                fontSize: prominent ? '1rem' : '0.85rem',
                 cursor: exporting ? 'wait' : 'pointer',
                 fontWeight: 'bold',
                 transition: 'all 0.2s',
-                marginTop: '10px',
-                display: 'flex',
+                marginTop: prominent ? '16px' : '10px',
+                display: 'inline-flex',
                 alignItems: 'center',
-                gap: '5px',
+                justifyContent: 'center',
+                gap: prominent ? '8px' : '5px',
                 opacity: exporting ? 0.8 : 1,
+                boxShadow: prominent ? '0 6px 20px rgba(255, 77, 77, 0.3)' : 'none',
             }}
             onMouseOver={(e) => {
                 if (exporting) return;
-                e.currentTarget.style.backgroundColor = '#ff4d4d';
+                e.currentTarget.style.backgroundColor = hoverBg;
                 e.currentTarget.style.color = '#fff';
             }}
             onMouseOut={(e) => {
                 if (exporting) return;
-                e.currentTarget.style.backgroundColor = 'rgba(255, 77, 77, 0.1)';
-                e.currentTarget.style.color = '#ff4d4d';
+                e.currentTarget.style.backgroundColor = defaultBg;
+                e.currentTarget.style.color = defaultColor;
             }}
         >
-            <span>{exporting ? '⏳' : '📥'}</span> {exporting ? 'Generando PDF...' : 'Descargar PDF'}
+            <span>{exporting ? '⏳' : '🖨️'}</span> {exporting ? 'Generando PDF...' : buttonLabel}
         </button>
     );
 }
