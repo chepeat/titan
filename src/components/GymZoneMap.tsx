@@ -13,8 +13,8 @@ export interface GymZoneInfo {
 
 export const GYM_ZONES: GymZoneInfo[] = [
     {
-        id: 'A',
-        name: 'Zona A',
+        id: 'C',
+        name: 'Zona C',
         positionLabel: 'Izquierda',
         rangeLabel: 'Máquinas 41+',
         points: [[25, 20], [40, 20], [29, 98], [1, 98]],
@@ -29,8 +29,8 @@ export const GYM_ZONES: GymZoneInfo[] = [
         labelPos: [47, 62]
     },
     {
-        id: 'C',
-        name: 'Zona C',
+        id: 'A',
+        name: 'Zona A',
         positionLabel: 'Derecha',
         rangeLabel: 'Máquinas 1–20',
         points: [[57, 20], [72, 20], [99, 98], [62, 98]],
@@ -43,9 +43,9 @@ export function getMachineZone(machineNumber?: number | null): GymZoneInfo | nul
         return null;
     }
     const num = Number(machineNumber);
-    if (num <= 20) return GYM_ZONES.find(z => z.id === 'C')!;
+    if (num <= 20) return GYM_ZONES.find(z => z.id === 'A')!;
     if (num <= 40) return GYM_ZONES.find(z => z.id === 'B')!;
-    return GYM_ZONES.find(z => z.id === 'A')!;
+    return GYM_ZONES.find(z => z.id === 'C')!;
 }
 
 interface GymZoneMapProps {
