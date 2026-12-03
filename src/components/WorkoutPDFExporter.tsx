@@ -362,9 +362,9 @@ export default function WorkoutPDFExporter({ plan, userId, onComplete, prominent
     };
 
     const buttonLabel = label || 'Descargar PDF';
-    const defaultBg = prominent ? '#ff4d4d' : 'rgba(255, 77, 77, 0.1)';
-    const defaultColor = prominent ? '#fff' : '#ff4d4d';
-    const hoverBg = prominent ? '#e03e3e' : '#ff4d4d';
+    const defaultBg = prominent ? 'rgba(255, 77, 77, 0.08)' : 'rgba(255, 77, 77, 0.1)';
+    const defaultColor = prominent ? '#ff6b6b' : '#ff4d4d';
+    const hoverBg = '#ff4d4d';
 
     return (
         <button
@@ -374,20 +374,19 @@ export default function WorkoutPDFExporter({ plan, userId, onComplete, prominent
             style={{
                 backgroundColor: exporting ? '#333' : defaultBg,
                 color: exporting ? '#ccc' : defaultColor,
-                border: prominent ? '1px solid #ff6b6b' : '1px solid #ff4d4d',
-                padding: prominent ? '12px 24px' : '8px 16px',
-                borderRadius: prominent ? '12px' : '8px',
-                fontSize: prominent ? '1rem' : '0.85rem',
+                border: prominent ? '1px solid rgba(255, 77, 77, 0.45)' : '1px solid #ff4d4d',
+                padding: prominent ? '6px 14px' : '8px 16px',
+                borderRadius: prominent ? '999px' : '8px',
+                fontSize: prominent ? '0.82rem' : '0.85rem',
                 cursor: exporting ? 'wait' : 'pointer',
-                fontWeight: 'bold',
+                fontWeight: prominent ? 600 : 'bold',
                 transition: 'all 0.2s',
-                marginTop: prominent ? '16px' : '10px',
+                marginTop: prominent ? '12px' : '10px',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: prominent ? '8px' : '5px',
+                gap: '6px',
                 opacity: exporting ? 0.8 : 1,
-                boxShadow: prominent ? '0 6px 20px rgba(255, 77, 77, 0.3)' : 'none',
             }}
             onMouseOver={(e) => {
                 if (exporting) return;

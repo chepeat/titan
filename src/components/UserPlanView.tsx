@@ -240,7 +240,7 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
                         plan={plan}
                         userId={userId}
                         prominent
-                        label="Descargar / Imprimir Plan en PDF"
+                        label="Imprimir PDF"
                     />
                 </div>
             </div>
