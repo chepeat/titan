@@ -31,8 +31,8 @@ export default function RoutineDetailView({
     const [logs, setLogs] = useState<Record<string, number | string>>(() => {
         const initialMap: Record<string, number | string> = {};
         initialLogs.forEach(log => {
-            // Keep the last weight logged for the exercise as the routine's weight
-            initialMap[log.exerciseId] = log.weight;
+            const idx = typeof log.seriesIndex === 'number' ? log.seriesIndex : 0;
+            initialMap[`${log.exerciseId}-${idx}`] = log.weight;
         });
         return initialMap;
     });
@@ -54,21 +54,22 @@ export default function RoutineDetailView({
     }, []);
 
     useEffect(() => {
+        const initialMap: Record<string, number | string> = {};
+        initialLogs.forEach(log => {
+            const idx = typeof log.seriesIndex === 'number' ? log.seriesIndex : 0;
+            initialMap[`${log.exerciseId}-${idx}`] = log.weight;
+        });
+        setLogs(initialMap);
+    }, [sessionId, initialLogs]);
+
+    useEffect(() => {
         setTimerActive(false);
         setTimerSeconds(null);
         setSelectedMachines({});
         setSwitchingMachineItemId(null);
         setShowZoneIntro(true);
         if (timerRef.current) clearInterval(timerRef.current);
-
-        // Reset logs when routine changes to avoid carrying over weights from previous routine
-        // We re-initialize from initialLogs if available for the new routine
-        const initialMap: Record<string, number | string> = {};
-        initialLogs.forEach(log => {
-            initialMap[log.exerciseId] = log.weight;
-        });
-        setLogs(initialMap);
-    }, [routine.id, initialLogs]);
+    }, [routine.id]);
 
     useEffect(() => {
         if (timerActive && timerSeconds !== null && timerSeconds > 0) {
@@ -86,23 +87,19 @@ export default function RoutineDetailView({
         };
     }, [timerActive, timerSeconds]);
 
-    const handleWeightChange = async (exerciseId: string, weight: string) => {
-        if (weight === '') {
-            setLogs(prev => ({ ...prev, [exerciseId]: '' }));
+    const handleWeightChange = async (exerciseId: string, seriesIndex: number, weight: string) => {
+        const key = `${exerciseId}-${seriesIndex}`;
+        setLogs(prev => ({ ...prev, [key]: weight }));
+
+        if (weight.trim() === '' || weight.endsWith('.') || weight.endsWith(',')) {
             return;
         }
 
-        const weightNum = parseFloat(weight);
-        if (isNaN(weightNum)) return;
+        const normalized = weight.replace(',', '.');
+        const weightNum = parseFloat(normalized);
+        if (isNaN(weightNum) || weightNum < 0) return;
 
-        // Optimistic update
-        setLogs(prev => ({
-            ...prev,
-            [exerciseId]: weightNum
-        }));
-
-        // Log it as the first series (standardized for "one weight per routine")
-        await logExerciseProgress(userId, sessionId, exerciseId, 0, weightNum);
+        await logExerciseProgress(userId, sessionId, exerciseId, seriesIndex, weightNum);
     };
 
     const startTimer = (seconds: number) => {
@@ -392,12 +389,37 @@ export default function RoutineDetailView({
                             </div>
                             <div style={horizontalSeriesContainerStyle}>
                                 {Array.from({ length: item.series }).map((_, idx) => (
-                                    <div key={idx} style={{ ...seriesCardStyle, minWidth: isMobile ? '80px' : '100px', padding: isMobile ? '1rem 0.5rem' : '1.5rem 1rem' }}>
-                                        <span style={seriesIdxStyle}>{idx + 1}</span>
-                                        <span style={{ ...repsStyle, fontSize: isMobile ? '1.8rem' : '2.5rem' }}>
+                                    <div
+                                        key={idx}
+                                        style={{
+                                            ...seriesCardStyle,
+                                            minWidth: isMobile ? '94px' : '125px',
+                                            padding: isMobile ? '0.9rem 0.5rem' : '1.25rem 0.9rem'
+                                        }}
+                                    >
+                                        <span style={seriesIdxStyle}>SERIE {idx + 1}</span>
+                                        <span style={{ ...repsStyle, fontSize: isMobile ? '1.7rem' : '2.3rem', lineHeight: 1.1 }}>
                                             {Array.isArray(item.reps) ? item.reps[idx] || item.reps[0] : item.reps}
                                         </span>
-                                        <span style={{ fontSize: isMobile ? '0.7rem' : '0.9rem', color: '#666' }}>REPS</span>
+                                        <span style={{ fontSize: isMobile ? '0.68rem' : '0.8rem', color: '#666', marginBottom: '6px' }}>REPS</span>
+                                        <div style={seriesWeightWrapperStyle}>
+                                            <input
+                                                type="number"
+                                                inputMode="decimal"
+                                                step="any"
+                                                min="0"
+                                                placeholder="Peso"
+                                                aria-label={`Peso serie ${idx + 1} en kg`}
+                                                value={logs[`${item.exerciseId}-${idx}`] ?? ''}
+                                                onChange={(e) => handleWeightChange(item.exerciseId, idx, e.target.value)}
+                                                style={{
+                                                    ...seriesWeightInputStyle,
+                                                    fontSize: isMobile ? '1.05rem' : '1.25rem',
+                                                    padding: isMobile ? '6px 4px' : '8px 6px'
+                                                }}
+                                            />
+                                            <span style={{ fontSize: '0.72rem', color: '#888', fontWeight: 'bold' }}>kg</span>
+                                        </div>
                                     </div>
                                 ))}
                             </div>
@@ -451,7 +473,7 @@ export default function RoutineDetailView({
                                     )}
                                 </div>
 
-                                {/* Interaction Column: Weight and Timer */}
+                                {/* Interaction Column: Timer */}
                                 <div style={interactionColStyle}>
                                     {timerSeconds !== null && (
                                         <div style={inlineTimerBoxStyle}>
@@ -472,18 +494,9 @@ export default function RoutineDetailView({
                                             <span style={{ fontSize: '0.7rem', color: '#666' }}>RECUPERACIÓN EN CURSO</span>
                                         </div>
                                     )}
-                                    <div style={{ ...weightEntryBoxStyle, padding: isMobile ? '1.2rem' : '1.5rem', marginBottom: '10px' }}>
-                                        <label style={{ fontSize: isMobile ? '1rem' : '1.2rem', color: '#aaa', marginBottom: '8px' }}>PESO UTILIZADO (kg)</label>
-                                        <input
-                                            type="number"
-                                            value={logs[item.exerciseId] ?? ''}
-                                            onChange={(e) => handleWeightChange(item.exerciseId, e.target.value)}
-                                            style={{ ...weightInputHeaderStyle, width: isMobile ? '130px' : '180px', fontSize: isMobile ? '1.8rem' : '2.5rem', padding: isMobile ? '0.8rem' : '1.5rem' }}
-                                        />
-                                    </div>
                                     <button
                                         onClick={() => startTimer(parseInt(item.restingTime) || 60)}
-                                        style={{ ...bigRestButtonStyle, fontSize: isMobile ? '1.2rem' : '1.5rem', padding: isMobile ? '15px' : '20px' }}
+                                        style={{ ...bigRestButtonStyle, marginTop: 0, fontSize: isMobile ? '1.2rem' : '1.5rem', padding: isMobile ? '15px' : '20px' }}
                                     >
                                         Iniciar descanso ({item.restingTime}s)
                                     </button>
@@ -683,14 +696,26 @@ const stopTimerButtonStyle: React.CSSProperties = {
     cursor: 'pointer',
 };
 
-const weightEntryBoxStyle: React.CSSProperties = {
+const seriesWeightWrapperStyle: React.CSSProperties = {
     display: 'flex',
-    flexDirection: 'column',
     alignItems: 'center',
-    backgroundColor: '#0a0a0a',
-    padding: '2rem',
-    borderRadius: '20px',
-    border: '1px solid #222',
+    justifyContent: 'center',
+    gap: '4px',
+    width: '100%',
+    marginTop: '4px',
+};
+
+const seriesWeightInputStyle: React.CSSProperties = {
+    backgroundColor: '#000',
+    border: '1.5px solid #ff4d4d',
+    color: '#fff',
+    borderRadius: '10px',
+    width: '100%',
+    maxWidth: '82px',
+    fontWeight: '800',
+    textAlign: 'center',
+    outline: 'none',
+    boxSizing: 'border-box',
 };
 
 const largeVideoPreviewStyle: React.CSSProperties = {
@@ -767,19 +792,6 @@ const bigRestButtonStyle: React.CSSProperties = {
     transition: 'all 0.2s',
     marginTop: '20px',
     width: '100%',
-};
-
-const weightInputHeaderStyle: React.CSSProperties = {
-    backgroundColor: '#000',
-    border: '2px solid #ff4d4d',
-    color: '#fff',
-    padding: '1.5rem',
-    borderRadius: '16px',
-    width: '180px',
-    fontSize: '2.5rem',
-    fontWeight: '900',
-    textAlign: 'center',
-    outline: 'none',
 };
 
 const footerStyle: React.CSSProperties = {
