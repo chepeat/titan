@@ -18,8 +18,12 @@ export default function AdminDashboard() {
     const [loading, setLoading] = useState(true);
     const [message, setMessage] = useState('');
     const [newPass, setNewPass] = useState('');
+    const [targetUserLabel, setTargetUserLabel] = useState('');
     const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
     const [deletingId, setDeletingId] = useState<string | null>(null);
+
+    const formatUserLabel = (name: string | null | undefined, email: string) =>
+        name?.trim() ? `${name.trim()} (${email})` : email;
 
     const fetchUsers = async () => {
         const data = await getUsers();
@@ -39,13 +43,18 @@ export default function AdminDashboard() {
         e.preventDefault();
         setMessage('');
         setNewPass('');
-        const formData = new FormData(e.currentTarget);
+        setTargetUserLabel('');
+        const form = e.currentTarget;
+        const formData = new FormData(form);
+        const email = (formData.get('email') as string) || '';
+        const name = (formData.get('name') as string) || '';
         const result = await createUser(formData);
 
         if (result.success) {
             setMessage('Usuario creado con éxito');
+            setTargetUserLabel(formatUserLabel(name, email));
             setNewPass(result.password || '');
-            e.currentTarget.reset();
+            form.reset();
             fetchUsers();
         } else {
             setMessage('Error: ' + result.error);
@@ -61,12 +70,15 @@ export default function AdminDashboard() {
         }
     };
 
-    const handleResetPassword = async (userId: string) => {
-        if (!confirm('¿Estás seguro de resetear la contraseña?')) return;
-        const result = await resetUserPassword(userId);
+    const handleResetPassword = async (user: User) => {
+        const userLabel = formatUserLabel(user.name, user.email);
+        if (!confirm(`¿Estás seguro de resetear la contraseña de ${userLabel}?`)) return;
+        const result = await resetUserPassword(user.id);
         if (result.success) {
+            setTargetUserLabel(userLabel);
             setNewPass(result.password || '');
             setMessage('Contraseña reseteada con éxito');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
         } else {
             alert('Error al resetear contraseña: ' + result.error);
         }
@@ -84,6 +96,7 @@ export default function AdminDashboard() {
         setDeletingId(user.id);
         setMessage('');
         setNewPass('');
+        setTargetUserLabel('');
 
         const result = await deleteUser(user.id);
 
@@ -113,8 +126,13 @@ export default function AdminDashboard() {
                     border: `1px solid ${message.includes('Error') ? '#ff4d4d' : '#4caf50'}`
                 }}>
                     <p style={{ margin: 0 }}>{message}</p>
+                    {targetUserLabel && (
+                        <p style={{ marginTop: '8px', marginBottom: 0, fontSize: '1rem' }}>
+                            Usuario: <strong>{targetUserLabel}</strong>
+                        </p>
+                    )}
                     {newPass && (
-                        <p style={{ marginTop: '10px', fontSize: '1.1rem' }}>
+                        <p style={{ marginTop: '8px', marginBottom: 0, fontSize: '1.1rem' }}>
                             Contraseña temporal: <strong style={{ color: '#fff', backgroundColor: '#333', padding: '2px 6px', borderRadius: '4px' }}>{newPass}</strong>
                         </p>
                     )}
@@ -178,7 +196,7 @@ export default function AdminDashboard() {
                                     <td style={tdStyle}>
                                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                                             <button
-                                                onClick={() => handleResetPassword(user.id)}
+                                                onClick={() => handleResetPassword(user)}
                                                 style={{ ...buttonStyle, backgroundColor: '#333', padding: '5px 10px', fontSize: '0.8rem', marginTop: 0 }}
                                             >
                                                 Reset Password
