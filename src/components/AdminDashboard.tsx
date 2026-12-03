@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { createUser, getUsers, updateUserRole, resetUserPassword } from '@/services/userActions';
+import { createUser, getUsers, updateUserRole, resetUserPassword, deleteUser } from '@/services/userActions';
+import { createClient } from '@/lib/supabase/client';
 import { Role } from '@prisma/client';
 
 interface User {
@@ -17,6 +18,8 @@ export default function AdminDashboard() {
     const [loading, setLoading] = useState(true);
     const [message, setMessage] = useState('');
     const [newPass, setNewPass] = useState('');
+    const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
+    const [deletingId, setDeletingId] = useState<string | null>(null);
 
     const fetchUsers = async () => {
         const data = await getUsers();
@@ -26,6 +29,10 @@ export default function AdminDashboard() {
 
     useEffect(() => {
         fetchUsers();
+        const supabase = createClient();
+        supabase.auth.getUser().then(({ data }) => {
+            setCurrentUserEmail(data.user?.email?.toLowerCase() ?? null);
+        });
     }, []);
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -63,6 +70,31 @@ export default function AdminDashboard() {
         } else {
             alert('Error al resetear contraseña: ' + result.error);
         }
+    };
+
+    const handleDeleteUser = async (user: User) => {
+        if (
+            !confirm(
+                `¿Estás seguro de eliminar a ${user.name || user.email} (${user.email})?\n\nEsta acción eliminará su cuenta y acceso de forma permanente.`
+            )
+        ) {
+            return;
+        }
+
+        setDeletingId(user.id);
+        setMessage('');
+        setNewPass('');
+
+        const result = await deleteUser(user.id);
+
+        if (result.success) {
+            setMessage(`Usuario ${user.email} eliminado con éxito`);
+            await fetchUsers();
+        } else {
+            setMessage('Error: ' + (result.error || 'No se pudo eliminar el usuario'));
+        }
+
+        setDeletingId(null);
     };
 
     return (
@@ -144,12 +176,46 @@ export default function AdminDashboard() {
                                         </select>
                                     </td>
                                     <td style={tdStyle}>
-                                        <button
-                                            onClick={() => handleResetPassword(user.id)}
-                                            style={{ ...buttonStyle, backgroundColor: '#333', padding: '5px 10px', fontSize: '0.8rem', marginTop: 0 }}
-                                        >
-                                            Reset Password
-                                        </button>
+                                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                            <button
+                                                onClick={() => handleResetPassword(user.id)}
+                                                style={{ ...buttonStyle, backgroundColor: '#333', padding: '5px 10px', fontSize: '0.8rem', marginTop: 0 }}
+                                            >
+                                                Reset Password
+                                            </button>
+                                            <button
+                                                onClick={() => handleDeleteUser(user)}
+                                                disabled={
+                                                    deletingId === user.id ||
+                                                    (currentUserEmail !== null && user.email.toLowerCase() === currentUserEmail)
+                                                }
+                                                title={
+                                                    currentUserEmail !== null && user.email.toLowerCase() === currentUserEmail
+                                                        ? 'No puedes eliminar tu propia cuenta'
+                                                        : 'Eliminar usuario'
+                                                }
+                                                style={{
+                                                    ...buttonStyle,
+                                                    backgroundColor: '#7f1d1d',
+                                                    border: '1px solid #ff4d4d',
+                                                    padding: '5px 10px',
+                                                    fontSize: '0.8rem',
+                                                    marginTop: 0,
+                                                    opacity:
+                                                        deletingId === user.id ||
+                                                        (currentUserEmail !== null && user.email.toLowerCase() === currentUserEmail)
+                                                            ? 0.45
+                                                            : 1,
+                                                    cursor:
+                                                        deletingId === user.id ||
+                                                        (currentUserEmail !== null && user.email.toLowerCase() === currentUserEmail)
+                                                            ? 'not-allowed'
+                                                            : 'pointer',
+                                                }}
+                                            >
+                                                {deletingId === user.id ? 'Eliminando...' : 'Eliminar'}
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             ))}

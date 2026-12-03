@@ -93,6 +93,68 @@ export async function resetUserPassword(userId: string) {
     }
 }
 
+export async function deleteUser(userId: string) {
+    try {
+        const supabase = await createClient();
+        const { data: { user: authCaller }, error: callerAuthError } = await supabase.auth.getUser();
+        if (callerAuthError || !authCaller) {
+            throw new Error('No autenticado');
+        }
+
+        const callerDbUser = await prisma.user.findFirst({
+            where: {
+                OR: [
+                    { supabaseId: authCaller.id },
+                    ...(authCaller.email
+                        ? [{ email: { equals: authCaller.email, mode: 'insensitive' as const } }]
+                        : []),
+                ],
+            },
+        });
+
+        if (!callerDbUser || callerDbUser.role !== Role.ADMIN) {
+            throw new Error('No tienes permisos de administrador para eliminar usuarios');
+        }
+
+        if (callerDbUser.id === userId) {
+            throw new Error('No puedes eliminar tu propia cuenta de administrador');
+        }
+
+        const targetUser = await prisma.user.findUnique({ where: { id: userId } });
+        if (!targetUser) {
+            throw new Error('Usuario no encontrado');
+        }
+
+        if (targetUser.supabaseId) {
+            const supabaseAdmin = await createAdminClient();
+            const { error: authDeleteError } = await supabaseAdmin.auth.admin.deleteUser(targetUser.supabaseId);
+            if (authDeleteError) {
+                const isNotFound =
+                    authDeleteError.status === 404 ||
+                    authDeleteError.message.toLowerCase().includes('not found');
+                if (!isNotFound) {
+                    throw new Error('Error al eliminar usuario en Supabase Auth: ' + authDeleteError.message);
+                }
+            }
+        }
+
+        await prisma.$transaction([
+            prisma.trainingPlan.updateMany({ where: { coachId: userId }, data: { coachId: null } }),
+            prisma.week.updateMany({ where: { coachId: userId }, data: { coachId: null } }),
+            prisma.session.updateMany({ where: { coachId: userId }, data: { coachId: null } }),
+            prisma.routine.updateMany({ where: { coachId: userId }, data: { coachId: null } }),
+            prisma.user.delete({ where: { id: userId } }),
+        ]);
+
+        revalidatePath('/admin');
+        revalidatePath('/');
+        return { success: true };
+    } catch (error) {
+        console.error('Error in deleteUser:', error);
+        return { success: false, error: (error as Error).message };
+    }
+}
+
 export async function changePassword(password: string) {
     try {
         const supabase = await createClient();
