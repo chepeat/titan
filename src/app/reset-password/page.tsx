@@ -42,7 +42,7 @@ export default function ResetPasswordPage() {
         <div style={containerStyle}>
             <div style={cardStyle}>
                 <h1 style={titleStyle}>Actualizar Contraseña</h1>
-                <p style={subtitleStyle}>Por seguridad, debes cambiar tu contraseña temporal antes de continuar.</p>
+                <p style={subtitleStyle}>Introduce tu nueva contraseña para acceder a tu cuenta.</p>
 
                 <form onSubmit={handleReset} style={formStyle}>
                     <div style={inputGroupStyle}>

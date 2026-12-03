@@ -66,13 +66,24 @@ export async function updateSession(request: NextRequest) {
 
     const { data: { user } } = await supabase.auth.getUser()
 
+    // Si Supabase redirige a la raíz con ?code=... (p. ej. recuperación de contraseña), enviarlo al callback
+    if (!user && request.nextUrl.pathname === '/' && request.nextUrl.searchParams.has('code')) {
+        const callbackUrl = new URL('/auth/callback', request.url)
+        callbackUrl.search = request.nextUrl.search
+        return NextResponse.redirect(callbackUrl)
+    }
+
     // Redirigir a login si no hay usuario y no estamos en la página de login
     if (!user && !request.nextUrl.pathname.startsWith('/login') && request.nextUrl.pathname !== '/auth/callback') {
         return NextResponse.redirect(new URL('/login', request.url))
     }
 
     // Redirigir a reset-password si el usuario debe cambiar su contraseña
-    if (user?.user_metadata?.mustChangePassword && !request.nextUrl.pathname.startsWith('/reset-password')) {
+    if (
+        user?.user_metadata?.mustChangePassword &&
+        !request.nextUrl.pathname.startsWith('/reset-password') &&
+        request.nextUrl.pathname !== '/auth/callback'
+    ) {
         return NextResponse.redirect(new URL('/reset-password', request.url))
     }
 
