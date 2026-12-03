@@ -168,6 +168,8 @@ export async function changePassword(password: string) {
 
         if (updateError) throw updateError;
 
+        await supabase.auth.refreshSession();
+
         revalidatePath('/');
         return { success: true };
     } catch (error) {

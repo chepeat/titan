@@ -2,14 +2,13 @@
 
 import { useState } from 'react';
 import { changePassword } from '@/services/userActions';
-import { useRouter } from 'next/navigation';
 
 export default function ResetPasswordPage() {
     const [password, setPassword] = useState('');
     const [confirmPass, setConfirmPass] = useState('');
     const [loading, setLoading] = useState(false);
+    const [success, setSuccess] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const router = useRouter();
 
     const handleReset = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -26,14 +25,21 @@ export default function ResetPasswordPage() {
         }
 
         setLoading(true);
-        const result = await changePassword(password);
+        try {
+            const result = await changePassword(password);
 
-        if (result.success) {
-            alert('Contraseña actualizada con éxito');
-            router.push('/');
-            router.refresh();
-        } else {
-            setError(result.error || 'Error al actualizar contraseña');
+            if (result.success) {
+                setSuccess(true);
+                setLoading(false);
+                setTimeout(() => {
+                    window.location.replace('/');
+                }, 800);
+            } else {
+                setError(result.error || 'Error al actualizar contraseña');
+                setLoading(false);
+            }
+        } catch (err) {
+            setError((err as Error).message || 'Error al actualizar contraseña');
             setLoading(false);
         }
     };
@@ -41,39 +47,59 @@ export default function ResetPasswordPage() {
     return (
         <div style={containerStyle}>
             <div style={cardStyle}>
-                <h1 style={titleStyle}>Actualizar Contraseña</h1>
-                <p style={subtitleStyle}>Introduce tu nueva contraseña para acceder a tu cuenta.</p>
-
-                <form onSubmit={handleReset} style={formStyle}>
-                    <div style={inputGroupStyle}>
-                        <label style={labelStyle}>Nueva Contraseña</label>
-                        <input
-                            type="password"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            required
-                            style={inputStyle}
-                            placeholder="••••••••"
-                        />
+                {success ? (
+                    <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                        <h1 style={{ ...titleStyle, color: '#4ade80' }}>¡Contraseña actualizada!</h1>
+                        <p style={{ ...subtitleStyle, marginBottom: '0.5rem', color: '#ccc' }}>
+                            Tu contraseña se ha cambiado con éxito. Redirigiendo a Titan Club...
+                        </p>
+                        <button
+                            type="button"
+                            onClick={() => window.location.replace('/')}
+                            style={buttonStyle}
+                        >
+                            Ir a Titan Club
+                        </button>
                     </div>
-                    <div style={inputGroupStyle}>
-                        <label style={labelStyle}>Confirmar Contraseña</label>
-                        <input
-                            type="password"
-                            value={confirmPass}
-                            onChange={(e) => setConfirmPass(e.target.value)}
-                            required
-                            style={inputStyle}
-                            placeholder="••••••••"
-                        />
-                    </div>
+                ) : (
+                    <>
+                        <h1 style={titleStyle}>Actualizar Contraseña</h1>
+                        <p style={subtitleStyle}>Introduce tu nueva contraseña para acceder a tu cuenta.</p>
 
-                    {error && <p style={errorStyle}>{error}</p>}
+                        <form onSubmit={handleReset} style={formStyle}>
+                            <div style={inputGroupStyle}>
+                                <label style={labelStyle}>Nueva Contraseña</label>
+                                <input
+                                    type="password"
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                    required
+                                    disabled={loading}
+                                    style={inputStyle}
+                                    placeholder="••••••••"
+                                />
+                            </div>
+                            <div style={inputGroupStyle}>
+                                <label style={labelStyle}>Confirmar Contraseña</label>
+                                <input
+                                    type="password"
+                                    value={confirmPass}
+                                    onChange={(e) => setConfirmPass(e.target.value)}
+                                    required
+                                    disabled={loading}
+                                    style={inputStyle}
+                                    placeholder="••••••••"
+                                />
+                            </div>
 
-                    <button type="submit" disabled={loading} style={buttonStyle}>
-                        {loading ? 'Actualizando...' : 'Cambiar Contraseña'}
-                    </button>
-                </form>
+                            {error && <p style={errorStyle}>{error}</p>}
+
+                            <button type="submit" disabled={loading} style={buttonStyle}>
+                                {loading ? 'Actualizando...' : 'Cambiar Contraseña'}
+                            </button>
+                        </form>
+                    </>
+                )}
             </div>
         </div>
     );
