@@ -1,8 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+import { getTrainingPlan } from '@/services/workoutActions';
+import { getMachineZone } from './GymZoneMap';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyType = any;
@@ -12,14 +13,31 @@ interface WorkoutPDFExporterProps {
     onComplete?: () => void;
 }
 
+function sanitizePdfText(value: unknown): string {
+    if (value == null) return '';
+    return String(value)
+        .replace(/[\u2013\u2014]/g, '-')
+        .replace(/[\u2018\u2019]/g, "'")
+        .replace(/[\u201C\u201D]/g, '"')
+        .replace(/\u2026/g, '...')
+        .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '')
+        .trim();
+}
+
 export default function WorkoutPDFExporter({ plan, onComplete }: WorkoutPDFExporterProps) {
+    const [exporting, setExporting] = useState(false);
+
     const exportPDF = async () => {
-        const container = document.getElementById(`pdf-content-${plan.id}`);
-        if (!container) return;
+        if (exporting) return;
+        setExporting(true);
 
         try {
-            // Force temporary visibility for processing
-            container.style.display = 'block';
+            // Cargar el plan completo desde el servidor (el listado solo trae conteo de sesiones)
+            const fullPlan = await getTrainingPlan(plan.id);
+            if (!fullPlan) {
+                alert('No se pudo cargar el contenido completo del plan para generar el PDF.');
+                return;
+            }
 
             const pdf = new jsPDF({
                 orientation: 'portrait',
@@ -27,226 +45,306 @@ export default function WorkoutPDFExporter({ plan, onComplete }: WorkoutPDFExpor
                 format: 'a4'
             });
 
-            const pdfWidth = pdf.internal.pageSize.getWidth();
-            const pdfHeight = pdf.internal.pageSize.getHeight();
-            const margin = 15; // 15mm margin
-            const contentWidth = pdfWidth - (margin * 2);
+            const pageWidth = pdf.internal.pageSize.getWidth();
+            const pageHeight = pdf.internal.pageSize.getHeight();
+            const margin = 14;
+            const topMargin = 15;
+            const bottomMargin = 18;
+            const contentWidth = pageWidth - margin * 2;
+            const maxY = pageHeight - bottomMargin;
 
-            let currentY = margin;
+            let y = topMargin;
 
-            // 1. Capture Header
-            const header = container.querySelector('.pdf-header') as HTMLElement;
-            if (header) {
-                const canvas = await html2canvas(header, { scale: 2, backgroundColor: '#ffffff' });
-                const imgData = canvas.toDataURL('image/png');
-                const imgHeight = (canvas.height * contentWidth) / canvas.width;
-                pdf.addImage(imgData, 'PNG', margin, currentY, contentWidth, imgHeight);
-                currentY += imgHeight + 10;
-            }
-
-            // 2. Iterate through Weeks and their Sessions
-            const weeks = container.querySelectorAll('.pdf-week-section');
-            for (let i = 0; i < weeks.length; i++) {
-                const week = weeks[i] as HTMLElement;
-
-                // Capture Week Header
-                const weekHeader = week.querySelector('.pdf-week-header') as HTMLElement;
-                if (weekHeader) {
-                    const canvas = await html2canvas(weekHeader, { scale: 2, backgroundColor: '#ffffff' });
-                    const imgData = canvas.toDataURL('image/png');
-                    const imgHeight = (canvas.height * contentWidth) / canvas.width;
-
-                    // Check if week header fits, if not, new page (though unlikely to not fit alone)
-                    if (currentY + imgHeight > pdfHeight - margin) {
-                        pdf.addPage();
-                        currentY = margin;
-                    }
-
-                    pdf.addImage(imgData, 'PNG', margin, currentY, contentWidth, imgHeight);
-                    currentY += imgHeight + 5;
-                }
-
-                // Capture each Session independently to prevent cutting
-                const sessions = week.querySelectorAll('.pdf-session-card');
-                for (let j = 0; j < sessions.length; j++) {
-                    const session = sessions[j] as HTMLElement;
-                    const canvas = await html2canvas(session, { scale: 2, backgroundColor: '#ffffff' });
-                    const imgData = canvas.toDataURL('image/png');
-                    const imgHeight = (canvas.height * contentWidth) / canvas.width;
-
-                    // If it doesn't fit in current page, move to next
-                    if (currentY + imgHeight > pdfHeight - margin) {
-                        pdf.addPage();
-                        currentY = margin;
-
-                        // Optional: Repeat week header on new page for context? 
-                        // For now just continue.
-                    }
-
-                    pdf.addImage(imgData, 'PNG', margin, currentY, contentWidth, imgHeight);
-                    currentY += imgHeight + 10; // Space between sessions
-                }
-
-                currentY += 5; // Extra space after a week
-            }
-
-            // 3. Add Footer
-            const footer = container.querySelector('.pdf-footer') as HTMLElement;
-            if (footer) {
-                const canvas = await html2canvas(footer, { scale: 2, backgroundColor: '#ffffff' });
-                const imgData = canvas.toDataURL('image/png');
-                const imgHeight = (canvas.height * contentWidth) / canvas.width;
-
-                if (currentY + imgHeight > pdfHeight - margin) {
+            const ensureSpace = (neededHeight: number) => {
+                if (y + neededHeight > maxY) {
                     pdf.addPage();
-                    currentY = margin;
+                    y = topMargin;
+                    return true;
                 }
-                pdf.addImage(imgData, 'PNG', margin, currentY, contentWidth, imgHeight);
+                return false;
+            };
+
+            // 1. Cabecera del Plan
+            pdf.setFont('helvetica', 'bold');
+            pdf.setFontSize(13);
+            pdf.setTextColor(255, 77, 77);
+            pdf.text('TITAN CLUB', pageWidth - margin, y + 5, { align: 'right' });
+
+            pdf.setFont('helvetica', 'bold');
+            pdf.setFontSize(19);
+            pdf.setTextColor(20, 20, 20);
+            const planTitle = sanitizePdfText(fullPlan.name) || 'Plan de Entrenamiento';
+            const titleLines = pdf.splitTextToSize(planTitle, contentWidth - 38);
+            pdf.text(titleLines, margin, y + 5);
+            y += titleLines.length * 7 + 2;
+
+            const planDesc = sanitizePdfText(fullPlan.description) || 'Plan de entrenamiento personalizado';
+            pdf.setFont('helvetica', 'italic');
+            pdf.setFontSize(10);
+            pdf.setTextColor(100, 100, 100);
+            const descLines = pdf.splitTextToSize(planDesc, contentWidth);
+            pdf.text(descLines, margin, y);
+            y += descLines.length * 4.5 + 3;
+
+            pdf.setDrawColor(255, 77, 77);
+            pdf.setLineWidth(0.8);
+            pdf.line(margin, y, pageWidth - margin, y);
+            y += 7;
+
+            // Column layout for exercise tables (total width = 182mm)
+            const colExX = margin + 2;
+            const colExW = 72;
+            const colMaqX = margin + 76;
+            const colMaqW = 38;
+            const colSeriesX = margin + 123;
+            const colRepsX = margin + 146;
+            const colRepsW = 24;
+            const colRestX = margin + 171;
+
+            const drawTableHeader = () => {
+                pdf.setFillColor(243, 244, 246);
+                pdf.rect(margin, y, contentWidth, 7, 'F');
+                pdf.setDrawColor(220, 220, 220);
+                pdf.setLineWidth(0.25);
+                pdf.line(margin, y + 7, pageWidth - margin, y + 7);
+
+                pdf.setFont('helvetica', 'bold');
+                pdf.setFontSize(7.5);
+                pdf.setTextColor(75, 85, 99);
+                pdf.text('EJERCICIO', colExX, y + 4.7);
+                pdf.text('MÁQUINA / ZONA', colMaqX, y + 4.7);
+                pdf.text('SERIES', colSeriesX, y + 4.7, { align: 'center' });
+                pdf.text('REPETICIONES', colRepsX, y + 4.7, { align: 'center' });
+                pdf.text('DESCANSO', colRestX, y + 4.7, { align: 'center' });
+                y += 7;
+            };
+
+            const weeks = fullPlan.weeks || [];
+            if (weeks.length === 0) {
+                pdf.setFont('helvetica', 'italic');
+                pdf.setFontSize(10);
+                pdf.setTextColor(120, 120, 120);
+                pdf.text('Este plan todavía no tiene semanas configuradas.', margin, y + 5);
             }
 
-            pdf.save(`${plan.name.replace(/\s+/g, '_')}_Plan.pdf`);
+            // 2. Recorrer Semanas, Sesiones, Rutinas y Ejercicios
+            for (let wIdx = 0; wIdx < weeks.length; wIdx++) {
+                const week = weeks[wIdx];
+                const sessions = week.sessions || [];
 
-            // Hide again
-            container.style.display = 'none';
+                ensureSpace(24);
+
+                // Cabecera de Semana
+                pdf.setFillColor(20, 20, 20);
+                pdf.roundedRect(margin, y, contentWidth, 9.5, 1.5, 1.5, 'F');
+                pdf.setFont('helvetica', 'bold');
+                pdf.setFontSize(12);
+                pdf.setTextColor(255, 255, 255);
+                pdf.text(`SEMANA ${week.number}`, margin + 4, y + 6.4);
+
+                pdf.setFont('helvetica', 'normal');
+                pdf.setFontSize(8.5);
+                pdf.setTextColor(210, 210, 210);
+                const sessionCountLabel = `${sessions.length} ${sessions.length === 1 ? 'sesión' : 'sesiones'}`;
+                pdf.text(sessionCountLabel, pageWidth - margin - 4, y + 6.3, { align: 'right' });
+                y += 13;
+
+                if (sessions.length === 0) {
+                    pdf.setFont('helvetica', 'italic');
+                    pdf.setFontSize(9.5);
+                    pdf.setTextColor(130, 130, 130);
+                    pdf.text('Sin sesiones configuradas en esta semana.', margin + 2, y + 3);
+                    y += 10;
+                    continue;
+                }
+
+                for (let sIdx = 0; sIdx < sessions.length; sIdx++) {
+                    const session = sessions[sIdx];
+                    const routines = session.routines || [];
+
+                    ensureSpace(22);
+
+                    // Cabecera de Sesión
+                    pdf.setFillColor(255, 241, 241);
+                    pdf.rect(margin, y, contentWidth, 8, 'F');
+                    pdf.setFillColor(255, 77, 77);
+                    pdf.rect(margin, y, 1.8, 8, 'F');
+
+                    pdf.setFont('helvetica', 'bold');
+                    pdf.setFontSize(10.5);
+                    pdf.setTextColor(200, 35, 35);
+                    const sessionLabel = sanitizePdfText(`Sesión ${sIdx + 1}: ${session.name || ''}`);
+                    pdf.text(sessionLabel, margin + 4.5, y + 5.5);
+                    y += 11;
+
+                    if (routines.length === 0) {
+                        pdf.setFont('helvetica', 'italic');
+                        pdf.setFontSize(9);
+                        pdf.setTextColor(130, 130, 130);
+                        pdf.text('Sin rutinas en esta sesión.', margin + 3, y + 2);
+                        y += 8;
+                        continue;
+                    }
+
+                    for (let rIdx = 0; rIdx < routines.length; rIdx++) {
+                        const routine = routines[rIdx];
+                        const exercises = routine.exercises || [];
+
+                        ensureSpace(18);
+
+                        // Título de Rutina
+                        pdf.setFillColor(255, 77, 77);
+                        pdf.rect(margin, y + 0.5, 1, 4.5, 'F');
+                        pdf.setFont('helvetica', 'bold');
+                        pdf.setFontSize(9.5);
+                        pdf.setTextColor(40, 40, 40);
+                        pdf.text(sanitizePdfText(routine.name || `Rutina ${rIdx + 1}`), margin + 3, y + 4);
+                        y += 6.5;
+
+                        if (exercises.length === 0) {
+                            pdf.setFont('helvetica', 'italic');
+                            pdf.setFontSize(8.5);
+                            pdf.setTextColor(130, 130, 130);
+                            pdf.text('Sin ejercicios en esta rutina.', margin + 3, y + 2.5);
+                            y += 7;
+                            continue;
+                        }
+
+                        drawTableHeader();
+
+                        for (let eIdx = 0; eIdx < exercises.length; eIdx++) {
+                            const item = exercises[eIdx];
+                            const exNum = item.exercise?.number;
+                            const exName = sanitizePdfText(item.exercise?.name || 'Ejercicio');
+                            const exFullText = exNum != null ? `Nº ${exNum} - ${exName}` : exName;
+
+                            const machine = item.machine || item.exercise?.machines?.[0];
+                            const zone = getMachineZone(machine?.number);
+                            const machineText = machine?.number != null
+                                ? sanitizePdfText(`Máq. ${machine.number}${zone ? ` (${zone.name})` : ''}`)
+                                : '-';
+
+                            const repsRaw = Array.isArray(item.reps) ? item.reps.join(' - ') : (item.reps ?? '-');
+                            const repsText = sanitizePdfText(repsRaw);
+                            const seriesText = sanitizePdfText(item.series ?? '-');
+                            const restText = item.restingTime != null ? `${sanitizePdfText(item.restingTime)}s` : '-';
+
+                            pdf.setFont('helvetica', 'bold');
+                            pdf.setFontSize(8.5);
+                            const exLines = pdf.splitTextToSize(exFullText, colExW);
+
+                            pdf.setFont('helvetica', 'normal');
+                            pdf.setFontSize(8);
+                            const maqLines = pdf.splitTextToSize(machineText, colMaqW);
+                            const repsLines = pdf.splitTextToSize(repsText, colRepsW);
+
+                            const lineCount = Math.max(exLines.length, maqLines.length, repsLines.length);
+                            const rowHeight = Math.max(7.5, lineCount * 4.2 + 3.5);
+
+                            if (y + rowHeight > maxY) {
+                                pdf.addPage();
+                                y = topMargin;
+                                drawTableHeader();
+                            }
+
+                            if (eIdx % 2 === 1) {
+                                pdf.setFillColor(250, 250, 250);
+                                pdf.rect(margin, y, contentWidth, rowHeight, 'F');
+                            }
+
+                            const textTopY = y + 4.8;
+
+                            pdf.setFont('helvetica', 'bold');
+                            pdf.setFontSize(8.5);
+                            pdf.setTextColor(25, 25, 25);
+                            pdf.text(exLines, colExX, textTopY);
+
+                            pdf.setFont('helvetica', 'normal');
+                            pdf.setFontSize(8);
+                            pdf.setTextColor(70, 70, 70);
+                            pdf.text(maqLines, colMaqX, textTopY);
+                            pdf.text(seriesText, colSeriesX, textTopY, { align: 'center' });
+                            pdf.text(repsLines, colRepsX, textTopY, { align: 'center' });
+                            pdf.text(restText, colRestX, textTopY, { align: 'center' });
+
+                            pdf.setDrawColor(235, 235, 235);
+                            pdf.setLineWidth(0.2);
+                            pdf.line(margin, y + rowHeight, pageWidth - margin, y + rowHeight);
+
+                            y += rowHeight;
+                        }
+
+                        y += 4.5;
+                    }
+
+                    y += 3;
+                }
+
+                y += 3;
+            }
+
+            // 3. Pie de página con numeración en todas las páginas
+            const totalPages = pdf.internal.getNumberOfPages();
+            for (let p = 1; p <= totalPages; p++) {
+                pdf.setPage(p);
+                pdf.setDrawColor(255, 77, 77);
+                pdf.setLineWidth(0.4);
+                pdf.line(margin, pageHeight - 13, pageWidth - margin, pageHeight - 13);
+
+                pdf.setFont('helvetica', 'normal');
+                pdf.setFontSize(8);
+                pdf.setTextColor(120, 120, 120);
+                pdf.text('TITAN CLUB - Tu asistente de entrenamiento personal', margin, pageHeight - 8);
+                pdf.text(`Página ${p} de ${totalPages}`, pageWidth - margin, pageHeight - 8, { align: 'right' });
+            }
+
+            const safeFilename = (sanitizePdfText(fullPlan.name) || 'Plan')
+                .replace(/[^a-zA-Z0-9_-]+/g, '_')
+                .replace(/^_+|_+$/g, '');
+            pdf.save(`${safeFilename || 'Plan'}_Plan.pdf`);
+
             if (onComplete) onComplete();
         } catch (error) {
             console.error('Error generating PDF:', error);
-            container.style.display = 'none';
+            alert('Error al generar el PDF. Revisa la consola para más detalles.');
+        } finally {
+            setExporting(false);
         }
     };
 
     return (
-        <>
-            <button
-                onClick={exportPDF}
-                className="pdf-download-btn"
-                style={{
-                    backgroundColor: 'rgba(255, 77, 77, 0.1)',
-                    color: '#ff4d4d',
-                    border: '1px solid #ff4d4d',
-                    padding: '8px 16px',
-                    borderRadius: '8px',
-                    fontSize: '0.85rem',
-                    cursor: 'pointer',
-                    fontWeight: 'bold',
-                    transition: 'all 0.2s',
-                    marginTop: '10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '5px'
-                }}
-                onMouseOver={(e) => {
-                    e.currentTarget.style.backgroundColor = '#ff4d4d';
-                    e.currentTarget.style.color = '#fff';
-                }}
-                onMouseOut={(e) => {
-                    e.currentTarget.style.backgroundColor = 'rgba(255, 77, 77, 0.1)';
-                    e.currentTarget.style.color = '#ff4d4d';
-                }}
-            >
-                <span>📥</span> Descargar PDF
-            </button>
-
-            {/* Hidden content for PDF generation with structured classes */}
-            <div
-                id={`pdf-content-${plan.id}`}
-                style={{
-                    display: 'none',
-                    position: 'absolute',
-                    left: '-9999px',
-                    width: '180mm', // Adjusted for margin
-                    backgroundColor: '#ffffff',
-                    color: '#000000',
-                    fontFamily: 'Arial, sans-serif',
-                }}
-            >
-                {/* Header Section */}
-                <div className="pdf-header" style={{ paddingBottom: '15px', borderBottom: '3px solid #ff4d4d', marginBottom: '20px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-                        <div>
-                            <h1 style={{ color: '#000', margin: '0 0 5px 0', fontSize: '2.5rem', fontWeight: 'bold' }}>{plan.name}</h1>
-                            <p style={{ color: '#666', margin: 0, fontSize: '1.2rem', fontStyle: 'italic' }}>{plan.description || 'Plan de entrenamiento personalizado'}</p>
-                        </div>
-                        <div style={{ color: '#ff4d4d', fontWeight: 'bold', fontSize: '1.5rem' }}>TITAN</div>
-                    </div>
-                </div>
-
-                {plan.weeks && plan.weeks.map((week: AnyType, wIdx: number) => (
-                    <div key={wIdx} className="pdf-week-section" style={{ marginBottom: '30px' }}>
-                        {/* Week Header */}
-                        <div className="pdf-week-header" style={{
-                            backgroundColor: '#000',
-                            color: '#fff',
-                            padding: '12px 20px',
-                            marginBottom: '15px',
-                            borderRadius: '4px',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center'
-                        }}>
-                            <h2 style={{ margin: 0, fontSize: '1.6rem', textTransform: 'uppercase' }}>SEMANA {week.number}</h2>
-                            <span style={{ fontSize: '0.9rem', opacity: 0.8 }}>Bloque de Sesiones</span>
-                        </div>
-
-                        {/* Sessions */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                            {week.sessions && week.sessions.map((session: AnyType, sIdx: number) => (
-                                <div key={sIdx} className="pdf-session-card" style={{ border: '2px solid #f0f0f0', borderRadius: '12px', overflow: 'hidden', backgroundColor: '#fff' }}>
-                                    <div style={{ backgroundColor: '#f9f9f9', padding: '10px 15px', borderBottom: '2px solid #f0f0f0' }}>
-                                        <h3 style={{ margin: 0, color: '#ff4d4d', fontSize: '1.2rem' }}>
-                                            {session.name}
-                                        </h3>
-                                    </div>
-
-                                    <div style={{ padding: '15px' }}>
-                                        {session.routines && session.routines.map((routine: AnyType, rIdx: number) => (
-                                            <div key={rIdx} style={{ marginBottom: rIdx < session.routines.length - 1 ? '20px' : 0 }}>
-                                                <h4 style={{
-                                                    margin: '0 0 10px 0',
-                                                    fontSize: '1rem',
-                                                    color: '#333',
-                                                    borderLeft: '4px solid #ff4d4d',
-                                                    paddingLeft: '10px'
-                                                }}>
-                                                    {routine.name}
-                                                </h4>
-
-                                                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                                                    <thead>
-                                                        <tr style={{ textAlign: 'left', backgroundColor: '#fafafa' }}>
-                                                            <th style={{ padding: '8px', borderBottom: '2px solid #eee', color: '#666', fontSize: '0.8rem', width: '45%' }}>EJERCICIO</th>
-                                                            <th style={{ padding: '8px', borderBottom: '2px solid #eee', color: '#666', fontSize: '0.8rem', textAlign: 'center' }}>SERIES</th>
-                                                            <th style={{ padding: '8px', borderBottom: '2px solid #eee', color: '#666', fontSize: '0.8rem', textAlign: 'center' }}>REPETICIONES</th>
-                                                            <th style={{ padding: '8px', borderBottom: '2px solid #eee', color: '#666', fontSize: '0.8rem', textAlign: 'center' }}>DESCANSO</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        {routine.exercises && routine.exercises.map((item: AnyType, eIdx: number) => (
-                                                            <tr key={eIdx} style={{ borderBottom: '1px solid #eee' }}>
-                                                                <td style={{ padding: '10px 8px', fontWeight: 'bold', fontSize: '0.9rem' }}>{item.exercise?.name}</td>
-                                                                <td style={{ padding: '10px 8px', textAlign: 'center', fontSize: '0.9rem' }}>{item.series}</td>
-                                                                <td style={{ padding: '10px 8px', textAlign: 'center', fontSize: '0.9rem' }}>
-                                                                    {Array.isArray(item.reps) ? item.reps.join(' - ') : item.reps}
-                                                                </td>
-                                                                <td style={{ padding: '10px 8px', textAlign: 'center', fontSize: '0.9rem' }}>{item.restingTime}s</td>
-                                                            </tr>
-                                                        ))}
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                ))}
-
-                <div className="pdf-footer" style={{ marginTop: '30px', textAlign: 'center', borderTop: '2px solid #ff4d4d', paddingTop: '15px', fontSize: '0.85rem', color: '#999' }}>
-                    Este plan ha sido diseñado profesionalmente para tu progreso.<br />
-                    <strong>TITAN - Tu asistente de entrenamiento personal</strong>
-                </div>
-            </div>
-        </>
+        <button
+            onClick={exportPDF}
+            disabled={exporting}
+            className="pdf-download-btn"
+            style={{
+                backgroundColor: exporting ? '#333' : 'rgba(255, 77, 77, 0.1)',
+                color: exporting ? '#ccc' : '#ff4d4d',
+                border: '1px solid #ff4d4d',
+                padding: '8px 16px',
+                borderRadius: '8px',
+                fontSize: '0.85rem',
+                cursor: exporting ? 'wait' : 'pointer',
+                fontWeight: 'bold',
+                transition: 'all 0.2s',
+                marginTop: '10px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                opacity: exporting ? 0.8 : 1,
+            }}
+            onMouseOver={(e) => {
+                if (exporting) return;
+                e.currentTarget.style.backgroundColor = '#ff4d4d';
+                e.currentTarget.style.color = '#fff';
+            }}
+            onMouseOut={(e) => {
+                if (exporting) return;
+                e.currentTarget.style.backgroundColor = 'rgba(255, 77, 77, 0.1)';
+                e.currentTarget.style.color = '#ff4d4d';
+            }}
+        >
+            <span>{exporting ? '⏳' : '📥'}</span> {exporting ? 'Generando PDF...' : 'Descargar PDF'}
+        </button>
     );
 }
