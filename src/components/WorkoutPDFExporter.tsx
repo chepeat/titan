@@ -10,6 +10,7 @@ type AnyType = any;
 
 interface WorkoutPDFExporterProps {
     plan: AnyType;
+    userId?: string;
     onComplete?: () => void;
     prominent?: boolean;
     label?: string;
@@ -26,7 +27,7 @@ function sanitizePdfText(value: unknown): string {
         .trim();
 }
 
-export default function WorkoutPDFExporter({ plan, onComplete, prominent = false, label }: WorkoutPDFExporterProps) {
+export default function WorkoutPDFExporter({ plan, userId, onComplete, prominent = false, label }: WorkoutPDFExporterProps) {
     const [exporting, setExporting] = useState(false);
 
     const exportPDF = async () => {
@@ -34,8 +35,8 @@ export default function WorkoutPDFExporter({ plan, onComplete, prominent = false
         setExporting(true);
 
         try {
-            // Cargar el plan completo desde el servidor (el listado solo trae conteo de sesiones)
-            const fullPlan = await getTrainingPlan(plan.id);
+            // Cargar el plan completo desde el servidor (incluyendo pesos por serie si hay userId)
+            const fullPlan = await getTrainingPlan(plan.id, userId);
             if (!fullPlan) {
                 alert('No se pudo cargar el contenido completo del plan para generar el PDF.');
                 return;
@@ -93,15 +94,19 @@ export default function WorkoutPDFExporter({ plan, onComplete, prominent = false
             pdf.line(margin, y, pageWidth - margin, y);
             y += 7;
 
+            const showWeights = Boolean(userId);
+
             // Column layout for exercise tables (total width = 182mm)
             const colExX = margin + 2;
-            const colExW = 72;
-            const colMaqX = margin + 76;
-            const colMaqW = 38;
-            const colSeriesX = margin + 123;
-            const colRepsX = margin + 146;
+            const colExW = showWeights ? 56 : 72;
+            const colMaqX = showWeights ? margin + 60 : margin + 76;
+            const colMaqW = showWeights ? 32 : 38;
+            const colSeriesX = showWeights ? margin + 98 : margin + 123;
+            const colRepsX = showWeights ? margin + 117 : margin + 146;
             const colRepsW = 24;
-            const colRestX = margin + 171;
+            const colWeightsX = margin + 145;
+            const colWeightsW = 28;
+            const colRestX = margin + 172;
 
             const drawTableHeader = () => {
                 pdf.setFillColor(243, 244, 246);
@@ -117,6 +122,9 @@ export default function WorkoutPDFExporter({ plan, onComplete, prominent = false
                 pdf.text('MÁQUINA / ZONA', colMaqX, y + 4.7);
                 pdf.text('SERIES', colSeriesX, y + 4.7, { align: 'center' });
                 pdf.text('REPETICIONES', colRepsX, y + 4.7, { align: 'center' });
+                if (showWeights) {
+                    pdf.text('PESOS (kg)', colWeightsX, y + 4.7, { align: 'center' });
+                }
                 pdf.text('DESCANSO', colRestX, y + 4.7, { align: 'center' });
                 y += 7;
             };
@@ -231,6 +239,32 @@ export default function WorkoutPDFExporter({ plan, onComplete, prominent = false
                             const seriesText = sanitizePdfText(item.series ?? '-');
                             const restText = item.restingTime != null ? `${sanitizePdfText(item.restingTime)}s` : '-';
 
+                            let weightsText = '-';
+                            let hasLoggedWeight = false;
+                            if (showWeights) {
+                                const exerciseLogsForItem = (session.exerciseLogs || []).filter(
+                                    (log: AnyType) => log.exerciseId === item.exerciseId
+                                );
+                                if (exerciseLogsForItem.length > 0) {
+                                    const weightBySeries = new Map<number, number>();
+                                    exerciseLogsForItem.forEach((log: AnyType) => {
+                                        const idx = typeof log.seriesIndex === 'number' ? log.seriesIndex : 0;
+                                        weightBySeries.set(idx, log.weight);
+                                    });
+                                    const totalSeries = Math.max(
+                                        Number(item.series) || 0,
+                                        ...Array.from(weightBySeries.keys()).map(k => k + 1)
+                                    );
+                                    const seriesWeights: string[] = [];
+                                    for (let idx = 0; idx < totalSeries; idx++) {
+                                        const w = weightBySeries.get(idx);
+                                        seriesWeights.push(w != null ? String(w) : '-');
+                                    }
+                                    weightsText = sanitizePdfText(seriesWeights.join(' - '));
+                                    hasLoggedWeight = true;
+                                }
+                            }
+
                             pdf.setFont('helvetica', 'bold');
                             pdf.setFontSize(8.5);
                             const exLines = pdf.splitTextToSize(exFullText, colExW);
@@ -239,8 +273,14 @@ export default function WorkoutPDFExporter({ plan, onComplete, prominent = false
                             pdf.setFontSize(8);
                             const maqLines = pdf.splitTextToSize(machineText, colMaqW);
                             const repsLines = pdf.splitTextToSize(repsText, colRepsW);
+                            const weightLines = showWeights ? pdf.splitTextToSize(weightsText, colWeightsW) : [];
 
-                            const lineCount = Math.max(exLines.length, maqLines.length, repsLines.length);
+                            const lineCount = Math.max(
+                                exLines.length,
+                                maqLines.length,
+                                repsLines.length,
+                                showWeights ? weightLines.length : 1
+                            );
                             const rowHeight = Math.max(7.5, lineCount * 4.2 + 3.5);
 
                             if (y + rowHeight > maxY) {
@@ -267,6 +307,13 @@ export default function WorkoutPDFExporter({ plan, onComplete, prominent = false
                             pdf.text(maqLines, colMaqX, textTopY);
                             pdf.text(seriesText, colSeriesX, textTopY, { align: 'center' });
                             pdf.text(repsLines, colRepsX, textTopY, { align: 'center' });
+                            if (showWeights) {
+                                pdf.setFont('helvetica', hasLoggedWeight ? 'bold' : 'normal');
+                                pdf.setTextColor(hasLoggedWeight ? 25 : 140, hasLoggedWeight ? 25 : 140, hasLoggedWeight ? 25 : 140);
+                                pdf.text(weightLines, colWeightsX, textTopY, { align: 'center' });
+                                pdf.setFont('helvetica', 'normal');
+                                pdf.setTextColor(70, 70, 70);
+                            }
                             pdf.text(restText, colRestX, textTopY, { align: 'center' });
 
                             pdf.setDrawColor(235, 235, 235);

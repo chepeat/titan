@@ -238,6 +238,7 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
                 <div style={{ display: 'flex', justifyContent: 'center' }}>
                     <WorkoutPDFExporter
                         plan={plan}
+                        userId={userId}
                         prominent
                         label="Descargar / Imprimir Plan en PDF"
                     />

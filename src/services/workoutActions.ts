@@ -432,6 +432,10 @@ export async function getTrainingPlan(id: string, userId?: string) {
             sessionInclude.completions = {
                 where: { userId }
             };
+            sessionInclude.exerciseLogs = {
+                where: { userId },
+                orderBy: { seriesIndex: 'asc' }
+            };
         }
 
         const plan = await prisma.trainingPlan.findUnique({
