@@ -28,6 +28,32 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
     const [warmupExercises, setWarmupExercises] = useState<AnyType[]>([]);
     const [stretchExercises, setStretchExercises] = useState<AnyType[]>([]);
     const [extraView, setExtraView] = useState<'WARMUP' | 'STRETCH' | null>(null);
+    const [completedRoutinesBySession, setCompletedRoutinesBySession] = useState<Record<string, string[]>>({});
+
+    const routineStorageKey = `titan_completed_routines_${userId}_${planId}`;
+
+    const persistCompletedRoutines = (next: Record<string, string[]>) => {
+        setCompletedRoutinesBySession(next);
+        try {
+            localStorage.setItem(routineStorageKey, JSON.stringify(next));
+        } catch {
+            // Ignore storage errors (e.g. private browsing)
+        }
+    };
+
+    useEffect(() => {
+        try {
+            const saved = localStorage.getItem(routineStorageKey);
+            if (saved) {
+                const parsed = JSON.parse(saved);
+                if (parsed && typeof parsed === 'object') {
+                    setCompletedRoutinesBySession(parsed);
+                }
+            }
+        } catch {
+            // Ignore malformed storage
+        }
+    }, [routineStorageKey]);
 
     useEffect(() => {
         async function load() {
@@ -50,22 +76,72 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
     if (loading) return <div style={{ padding: '2rem', textAlign: 'center' }}>Cargando tu entrenamiento...</div>;
     if (!plan) return <div style={{ padding: '2rem', textAlign: 'center' }}>No se pudo cargar el plan de entrenamiento.</div>;
 
-    const handleToggleCompletion = async (sessionId: string, currentStatus: boolean) => {
-        // Optimistic update
-        const newPlan = { ...plan };
-        newPlan.weeks[activeWeekIdx].sessions = newPlan.weeks[activeWeekIdx].sessions.map((s: AnyType) => {
-            if (s.id === sessionId) return { ...s, isCompleted: !currentStatus };
-            return s;
-        });
+    const isWeekCompleted = (week: AnyType) =>
+        Boolean(week?.sessions && week.sessions.length > 0 && week.sessions.every((s: AnyType) => !!s.isCompleted));
+
+    const getWeekProgress = (week: AnyType) => {
+        const sessions = week?.sessions || [];
+        const completed = sessions.filter((s: AnyType) => !!s.isCompleted).length;
+        return { completed, total: sessions.length };
+    };
+
+    const handleToggleCompletion = async (sessionId: string, currentStatus: boolean, keepRoutineState = false) => {
+        const nextStatus = !currentStatus;
+
+        // Immutable optimistic update so week completion badges re-render immediately
+        const newPlan = {
+            ...plan,
+            weeks: plan.weeks.map((week: AnyType, wIdx: number) =>
+                wIdx !== activeWeekIdx
+                    ? week
+                    : {
+                        ...week,
+                        sessions: week.sessions.map((s: AnyType) =>
+                            s.id === sessionId ? { ...s, isCompleted: nextStatus } : s
+                        ),
+                    }
+            ),
+        };
         setPlan(newPlan);
 
+        if (!nextStatus && !keepRoutineState) {
+            const nextMap = { ...completedRoutinesBySession };
+            delete nextMap[sessionId];
+            persistCompletedRoutines(nextMap);
+        }
+
         const { toggleSessionCompletion } = await import('@/services/workoutActions');
-        const res = await toggleSessionCompletion(sessionId, !currentStatus);
+        const res = await toggleSessionCompletion(sessionId, nextStatus);
         if (!res.success) {
             alert('Error al guardar progreso: ' + res.error);
             // Rollback (re-fetch is better)
             const data = await getTrainingPlan(planId, userId);
             setPlan(data);
+        }
+    };
+
+    const handleToggleRoutineCompletion = async (session: AnyType, routineId: string) => {
+        const allRoutineIds = (session.routines || []).map((r: AnyType) => r.id);
+        const currentIds = session.isCompleted
+            ? allRoutineIds
+            : (completedRoutinesBySession[session.id] || []);
+
+        const alreadyDone = currentIds.includes(routineId);
+        const nextIds = alreadyDone
+            ? currentIds.filter((id: string) => id !== routineId)
+            : Array.from(new Set([...currentIds, routineId]));
+
+        persistCompletedRoutines({
+            ...completedRoutinesBySession,
+            [session.id]: nextIds,
+        });
+
+        const allDoneNow = allRoutineIds.length > 0 && allRoutineIds.every((id: string) => nextIds.includes(id));
+
+        if (allDoneNow && !session.isCompleted) {
+            await handleToggleCompletion(session.id, false, true);
+        } else if (!allDoneNow && session.isCompleted) {
+            await handleToggleCompletion(session.id, true, true);
         }
     };
 
@@ -77,15 +153,32 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
     };
 
     const handleNextRoutine = async () => {
-        if (!activeSession) return;
+        if (!activeSession || activeRoutineIdx === null) return;
 
-        if (activeRoutineIdx !== null && activeRoutineIdx < activeSession.routines.length - 1) {
+        const currentRoutine = activeSession.routines[activeRoutineIdx];
+        const existingIds = completedRoutinesBySession[activeSession.id] || [];
+        const updatedRoutineIds = currentRoutine?.id
+            ? Array.from(new Set([...existingIds, currentRoutine.id]))
+            : existingIds;
+
+        persistCompletedRoutines({
+            ...completedRoutinesBySession,
+            [activeSession.id]: updatedRoutineIds,
+        });
+
+        const allRoutineIds = (activeSession.routines || []).map((r: AnyType) => r.id);
+        const allDoneNow = allRoutineIds.length > 0 && allRoutineIds.every((id: string) => updatedRoutineIds.includes(id));
+
+        if (activeRoutineIdx < activeSession.routines.length - 1) {
+            if (allDoneNow && !activeSession.isCompleted) {
+                await handleToggleCompletion(activeSession.id, false, true);
+            }
             setActiveRoutineIdx(activeRoutineIdx + 1);
             window.scrollTo(0, 0);
         } else {
             // Last routine finished
             if (!activeSession.isCompleted) {
-                await handleToggleCompletion(activeSession.id, false);
+                await handleToggleCompletion(activeSession.id, false, true);
             }
             setActiveRoutineIdx(null);
             setActiveSession(null);
@@ -146,22 +239,39 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
             {/* Week Selector */}
             {!selectedSessionId && plan.weeks && (
                 <div style={weekSelectorStyle}>
-                    {plan.weeks.map((week: AnyType, idx: number) => (
-                        <button
-                            key={week.id}
-                            onClick={() => {
-                                setActiveWeekIdx(idx);
-                                setSelectedSessionId(null);
-                            }}
-                            style={{
-                                ...weekButtonStyle,
-                                backgroundColor: activeWeekIdx === idx ? '#ff4d4d' : '#222',
-                                color: activeWeekIdx === idx ? '#fff' : '#888',
-                            }}
-                        >
-                            Semana {week.number}
-                        </button>
-                    ))}
+                    {plan.weeks.map((week: AnyType, idx: number) => {
+                        const weekDone = isWeekCompleted(week);
+                        const isActive = activeWeekIdx === idx;
+                        return (
+                            <button
+                                key={week.id}
+                                onClick={() => {
+                                    setActiveWeekIdx(idx);
+                                    setSelectedSessionId(null);
+                                }}
+                                style={{
+                                    ...weekButtonStyle,
+                                    backgroundColor: weekDone
+                                        ? isActive
+                                            ? '#16a34a'
+                                            : 'rgba(74, 222, 128, 0.14)'
+                                        : isActive
+                                            ? '#ff4d4d'
+                                            : '#222',
+                                    color: weekDone
+                                        ? isActive
+                                            ? '#fff'
+                                            : '#4ade80'
+                                        : isActive
+                                            ? '#fff'
+                                            : '#888',
+                                    border: weekDone ? '1px solid #4ade80' : '1px solid transparent',
+                                }}
+                            >
+                                {weekDone ? `✅ Semana ${week.number}` : `Semana ${week.number}`}
+                            </button>
+                        );
+                    })}
                 </div>
             )}
 
@@ -196,7 +306,8 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
                                                 {session.name}
                                             </h3>
                                         </div>
-                                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.85rem', color: session.isCompleted ? '#4ade80' : '#888', marginTop: '4px' }}>
+                                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.85rem', color: session.isCompleted ? '#4ade80' : '#888', marginTop: '4px', fontWeight: session.isCompleted ? 'bold' : 'normal' }}>
+                                            <span>{session.isCompleted ? '✅ Sesión realizada' : 'Sesión realizada'}</span>
                                             <input
                                                 type="checkbox"
                                                 checked={!!session.isCompleted}
@@ -228,17 +339,41 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
                                         {session.isCompleted ? 'Repetir Entrenamiento' : 'Comenzar Entrenamiento'}
                                     </button>
 
-                                    {(session.routines || []).map((routine: AnyType, rIdx: number) => (
-                                        <div key={routine.id} style={routineBoxStyle}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                                                <h4 style={{ ...routineTitleStyle, margin: 0 }}>{routine.name}</h4>
-                                                <button
-                                                    onClick={() => handleStartRoutine(session, rIdx)}
-                                                    style={startRoutineSmallButtonStyle}
-                                                >
-                                                    Ir a rutina
-                                                </button>
-                                            </div>
+                                    {(session.routines || []).map((routine: AnyType, rIdx: number) => {
+                                        const isRoutineDone =
+                                            !!session.isCompleted ||
+                                            (completedRoutinesBySession[session.id] || []).includes(routine.id);
+                                        return (
+                                            <div
+                                                key={routine.id}
+                                                style={{
+                                                    ...routineBoxStyle,
+                                                    border: isRoutineDone ? '1px solid rgba(74, 222, 128, 0.4)' : '1px solid transparent',
+                                                    backgroundColor: isRoutineDone ? 'rgba(74, 222, 128, 0.04)' : 'transparent',
+                                                    borderRadius: '10px',
+                                                    padding: isRoutineDone ? '10px' : '0',
+                                                }}
+                                            >
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '10px', flexWrap: 'wrap' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isRoutineDone}
+                                                            onChange={() => handleToggleRoutineCompletion(session, routine.id)}
+                                                            aria-label={`Marcar ${routine.name} como realizada`}
+                                                            style={{ cursor: 'pointer', accentColor: '#4ade80', width: '16px', height: '16px' }}
+                                                        />
+                                                        <h4 style={{ ...routineTitleStyle, margin: 0, color: isRoutineDone ? '#a7f3d0' : '#fff' }}>
+                                                            {isRoutineDone ? `✅ ${routine.name}` : routine.name}
+                                                        </h4>
+                                                    </div>
+                                                    <button
+                                                        onClick={() => handleStartRoutine(session, rIdx)}
+                                                        style={startRoutineSmallButtonStyle}
+                                                    >
+                                                        {isRoutineDone ? 'Repetir rutina' : 'Ir a rutina'}
+                                                    </button>
+                                                </div>
                                             <div style={exerciseListStyle}>
                                                 {routine.exercises.map((item: AnyType) => {
                                                     const matchingExercises = (allExercises || []).filter(
@@ -285,45 +420,87 @@ export default function UserPlanView({ planId, userId }: UserPlanViewProps) {
                                                         </div>
                                                     );
                                                 })}
+                                                </div>
                                             </div>
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
                             </div>
                         );
                     })()
                 ) : (
                     // LIST VIEW
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                        {plan.weeks[activeWeekIdx].sessions.map((session: AnyType, sIdx: number) => (
-                            <div key={session.id} style={{
-                                ...sessionCardStyle,
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                padding: '1.5rem',
-                                cursor: 'pointer',
-                                transition: 'all 0.2s',
-                                borderColor: session.isCompleted ? '#4ade80' : '#333',
-                                backgroundColor: session.isCompleted ? 'rgba(74, 222, 128, 0.05)' : '#161616',
-                            }} onClick={() => setSelectedSessionId(session.id)}>
-                                <div>
-                                    <span style={{ fontSize: '0.85rem', color: '#ff8a8a', fontWeight: 'bold', display: 'block', marginBottom: '2px' }}>
-                                        Sesión {sIdx + 1}
+                    (() => {
+                        const activeWeek = plan.weeks[activeWeekIdx];
+                        const weekDone = isWeekCompleted(activeWeek);
+                        const weekProgress = getWeekProgress(activeWeek);
+                        return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                                <div
+                                    style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        padding: '0.85rem 1.2rem',
+                                        borderRadius: '10px',
+                                        backgroundColor: weekDone ? 'rgba(74, 222, 128, 0.1)' : '#141414',
+                                        border: `1px solid ${weekDone ? '#4ade80' : '#262626'}`,
+                                        color: weekDone ? '#4ade80' : '#aaa',
+                                        fontSize: '0.9rem',
+                                        fontWeight: 'bold',
+                                    }}
+                                >
+                                    <span>
+                                        {weekDone
+                                            ? `✅ Semana ${activeWeek.number} realizada`
+                                            : `Semana ${activeWeek.number}`}
                                     </span>
-                                    <h3 style={{ margin: '0 0 5px 0', fontSize: '1.2rem', color: session.isCompleted ? '#a7f3d0' : '#fff' }}>
-                                        {session.name}
-                                    </h3>
-                                    <span style={{ fontSize: '0.85rem', color: session.isCompleted ? '#4ade80' : '#888' }}>
-                                        {session.isCompleted ? '✅ Completada' : '⏳ Pendiente'}
+                                    <span>
+                                        {weekProgress.completed} / {weekProgress.total} sesiones
                                     </span>
                                 </div>
-                                <div style={{ color: '#ff4d4d', fontWeight: 'bold' }}>
-                                    Ver ➔
-                                </div>
+
+                                {activeWeek.sessions.map((session: AnyType, sIdx: number) => (
+                                    <div key={session.id} style={{
+                                        ...sessionCardStyle,
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        padding: '1.5rem',
+                                        cursor: 'pointer',
+                                        transition: 'all 0.2s',
+                                        borderColor: session.isCompleted ? '#4ade80' : '#333',
+                                        backgroundColor: session.isCompleted ? 'rgba(74, 222, 128, 0.05)' : '#161616',
+                                    }} onClick={() => setSelectedSessionId(session.id)}>
+                                        <div>
+                                            <span style={{ fontSize: '0.85rem', color: '#ff8a8a', fontWeight: 'bold', display: 'block', marginBottom: '2px' }}>
+                                                Sesión {sIdx + 1}
+                                            </span>
+                                            <h3 style={{ margin: '0 0 5px 0', fontSize: '1.2rem', color: session.isCompleted ? '#a7f3d0' : '#fff' }}>
+                                                {session.isCompleted ? `✅ ${session.name}` : session.name}
+                                            </h3>
+                                            <span style={{ fontSize: '0.85rem', color: session.isCompleted ? '#4ade80' : '#888' }}>
+                                                {session.isCompleted ? '✅ Realizada' : '⏳ Pendiente'}
+                                            </span>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={!!session.isCompleted}
+                                                onClick={(e) => e.stopPropagation()}
+                                                onChange={() => handleToggleCompletion(session.id, !!session.isCompleted)}
+                                                aria-label={`Marcar sesión ${session.name} como realizada`}
+                                                style={{ cursor: 'pointer', accentColor: '#4ade80', width: '20px', height: '20px' }}
+                                            />
+                                            <div style={{ color: '#ff4d4d', fontWeight: 'bold' }}>
+                                                Ver ➔
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
                             </div>
-                        ))}
-                    </div>
+                        );
+                    })()
                 )}
             </div>
 
